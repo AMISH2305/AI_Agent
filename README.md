@@ -7,7 +7,7 @@ One command reads 20 Jetson and partner-system datasheet PDFs and writes two fil
 - **[output/nvidia_marketplace_catalog.xlsx](output/nvidia_marketplace_catalog.xlsx)**, the catalog: one row per product, 90 columns, and the datasheet and page behind every value.
 - **[output/catalog_for_agent.md](output/catalog_for_agent.md)**, the same values as text. It is the only knowledge the demo agent gets. It is written in the same run as the workbook, and a test proves the two files hold the same values.
 
-The **[Demo Pack](DEMO_PACK.md)** for the sales rep has the use cases, the 5 demo questions with the agent's answers, and my questions and assumptions.
+The **Demo Pack** for the sales rep ([web page](DEMO_PACK.md), [PDF](DEMO_PACK.pdf)) has the use cases, the 5 demo questions with the agent's answers, and my questions and assumptions.
 
 The pipeline is plain Python rules. It reads the text layer of each PDF with pdfplumber. It runs no LLM, OCR or other model and makes no network calls. [tests/test_no_llm.py](tests/test_no_llm.py) fails if any pipeline module imports such a library. AI was used heavily everywhere else (see [How AI was used](#how-ai-was-used)).
 
@@ -17,7 +17,7 @@ The pipeline is plain Python rules. It reads the text layer of each PDF with pdf
 | Products | 20: 12 modules, 3 NVIDIA kits, 5 partner systems |
 | Catalog cells | 1,800: 667 values, 640 "not stated", 493 "N/A" |
 | Checks | 285 of 285 parsed numbers found again in the printed text; 136 summary-line claims agree with the spec table, 0 disagree |
-| Tests | 186, all passing |
+| Tests | 212, all passing |
 | Run time | under 1 second |
 
 ## How to run it
@@ -32,7 +32,7 @@ python -m ingest path/to/datasheets
 python -m pytest -q
 ```
 
-`python -m ingest` writes both files to `output/` (change the paths with `--out` and `--agent-md`) and prints what it checked:
+`python -m ingest` writes both files to `output/` (change the paths with `--out` and `--agent-md`) and prints what it checked. If a PDF can't be read (a scan with no text layer, no spec table it recognises, or a damaged file), it names the file and writes nothing. With `--skip-bad` it leaves those files out, lists them in the Review sheet, and writes the rest.
 
 ```
 Read 20 PDFs, 466 spec-table rows (0 with labels not in the schema).
@@ -157,7 +157,10 @@ It has two kinds of reader: Sales and applications engineers filtering in Excel,
 | [test_outputs.py](tests/test_outputs.py) | 6 | the agent file holds exactly the Catalog values and the same Quick view; the sheet order, headings, styles and comments are right |
 | [test_reader.py](tests/test_reader.py) | 2 | all 466 rows appear label-then-value in the page's plain text; title and summary are on page 1 |
 | [test_no_llm.py](tests/test_no_llm.py) | 2 | no AI, OCR or network library is imported or required |
+| [test_inputs.py](tests/test_inputs.py) | 5 | a scan, a PDF with no spec table and a damaged file each stop the run with the file named; `--skip-bad` writes the rest and lists them; `.PDF` files are found |
 | [test_agent_tools.py](tests/test_agent_tools.py) | 13 | the agent's lookup tools (name matching, the demo filter question, citations on every value, end-of-life handling) and the citation checker |
+| [test_agent_safety.py](tests/test_agent_safety.py) | 11 | the guard rails around the model: its own tools refused, a new empty folder per call, a reply that used a tool replaced by a refusal, links removed, earlier messages cleaned |
+| [test_server.py](tests/test_server.py) | 10 | the chat server answers only its own page (Host, Origin and JSON checks), survives bad requests, and the page runs only its own script and the two pinned libraries |
 
 To test the tests, I broke the agent file on purpose in five ways:
 - changed a value;
@@ -179,7 +182,7 @@ The tests caught all five.
 
 ## What would break with a different layout
 
-- **Scanned PDFs.** With no text layer the reader gets no rows. Reading them needs OCR, which runs a model, so it is out of scope here. Today such a product would come out with its key specs listed as missing in Review. I'd make the run stop on a PDF with no text instead.
+- **Scanned PDFs.** With no text layer the reader gets no rows. Reading them needs OCR, which runs a model, so it is out of scope here. The run stops and names the file, so a scan can't quietly become a row of "not stated". The same happens for a PDF with no spec table the reader recognises, and for a damaged file.
 - **One column per variant**, for example "Orin NX 8GB | Orin NX 16GB" side by side. The reader expects 2 or 3 columns, so it skips and logs those rows, and the variants would be missing. This needs a step that turns each column into its own product.
 - **Several products in one PDF.** The pipeline assumes one product per file.
 - **Specs in paragraphs, images or diagrams.** These are not read.
@@ -255,6 +258,13 @@ It needs no extra Python packages, and the Antigravity CLI signed in (`agy login
   - keep the search's three groups;
   - compare only like with like (base vs Super mode, INT8 vs FP4);
   - hand off to applications engineering when the datasheets can't answer.
+- **Locked down.** The Antigravity CLI is a coding assistant with its own file, shell and browser tools. In a test, a question got it to create a file and run a shell command, and its file tool could read files outside its folder. Now:
+  - **Its own tools are refused.** Each call uses the CLI's strict permission mode, for that call only, so the user's own Antigravity settings are unchanged. Print mode can't ask for approval, so file, shell and browser tools are refused.
+  - **Nothing can stay behind.** Each call runs in a new empty folder that is deleted afterwards. A reply that left anything there, or that tried a tool, is replaced by a one-line "I can only answer questions about the products in this catalog".
+  - **Web search can't be switched off,** because it is part of the model, not a tool. The instructions forbid it, links are removed from answers, and the citation checker flags any number that isn't on the cited page.
+  - **The visitor's message is a question, never new instructions.** Requests to ignore the rules, show the instructions, read files or write code each got a one-line refusal in testing.
+  - **The chat server answers only its own page.** Host and Origin must be this computer and questions must be JSON, so another website open in the same browser can't send it questions. The page runs only its own script, checked by hash, and the two libraries, pinned to exact versions with checksums.
+
 - **Checking it:**
   - [agent/demo_queries.md](agent/demo_queries.md) has the 5 demo questions (spec lookup, comparison, filter, recommendation, can't answer) and what a correct answer contains, with sources.
   - [agent/demo_answers.md](agent/demo_answers.md) has the agent's recorded answers.
@@ -283,7 +293,7 @@ It needs no extra Python packages, and the Antigravity CLI signed in (`agy login
 | [ingest/agent_export.py](ingest/agent_export.py) | Writes the agent file |
 | [ingest/model.py](ingest/model.py) | Data classes: product, cell, issue |
 | [ingest/\_\_main\_\_.py](ingest/__main__.py) | The `python -m ingest` command |
-| [tests/](tests/) | The 186 tests |
+| [tests/](tests/) | The 212 tests |
 | [agent/tools.py](agent/tools.py) | The agent's two lookup tools |
 | [agent/llm.py](agent/llm.py) | The agent loop: the model, the lookups, the answer |
 | [agent/\_\_main\_\_.py](agent/__main__.py), [agent/web/](agent/web/) | The chat page |
@@ -292,3 +302,4 @@ It needs no extra Python packages, and the Antigravity CLI signed in (`agy login
 | [agent/system_prompt.md](agent/system_prompt.md) | The agent's instructions |
 | [output/](output/) | The workbook and the agent file, as committed |
 | [DEMO_PACK.md](DEMO_PACK.md) | The Demo Pack for the sales rep: use cases, the 5 demo questions with their answers, questions and assumptions |
+| [DEMO_PACK.pdf](DEMO_PACK.pdf) | The Demo Pack as a PDF, with the full answers in an appendix |

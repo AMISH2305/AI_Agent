@@ -6,5 +6,7 @@ __pycache__/
 # Source PDFs are not part of the repo (the brief does not need them)
 datasheets/
 *.pdf
+# ...except the Demo Pack, which is ours
+!DEMO_PACK.pdf
 # Excel lock files
 ~$*

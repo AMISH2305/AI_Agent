@@ -66,6 +66,16 @@ def read_datasheet(path: str | Path) -> Datasheet:
         return Datasheet(path, len(pdf.pages), meta_title, title, summary, rows, page_text, notes)
 
 
+def problem(ds: Datasheet) -> str | None:
+    """Why rules cannot read this datasheet, or None. Stops a scan or an unknown layout from
+    quietly becoming a row of "not stated"."""
+    if not any(text.strip() for text in ds.page_text.values()):
+        return "has no text layer, probably a scan: it needs OCR or a person"
+    if not ds.rows:
+        return "has text but no spec table the reader recognises: its layout needs a new reader rule"
+    return None
+
+
 def _table_rows(table, page_no: int, method: str, notes: list[str]) -> list[SpecRow]:
     out = []
     for cells, row in zip(table.extract(), table.rows):
