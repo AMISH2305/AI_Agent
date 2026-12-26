@@ -1,4 +1,4 @@
-# NVIDIA Marketplace product catalog: 20 datasheets to one Excel file, with no AI in the pipeline
+# NVIDIA Marketplace product catalog: 20 datasheets to one Excel file
 
 Take-home exercise for the Rapidflare Forward Deployed Engineer role.
 
