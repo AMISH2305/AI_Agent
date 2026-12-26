@@ -2,11 +2,13 @@
 
 Two places the model can run, chosen with AGENT_BACKEND:
 
-- antigravity (default): Google's Antigravity CLI (`agy -p`), on the user's own Google account.
-  The CLI is a coding assistant with its own file, shell and browser tools. Each call runs in a new
-  empty folder with the CLI's strict permission mode, so any tool it tries is refused (headless mode
-  cannot ask for approval), and a reply that used a tool is thrown away. It must reply in JSON:
-  either the catalog lookups it wants, or its answer.
+- antigravity (default): Google's Antigravity CLI (`agy`), on the user's own Google account.
+  One CLI session is kept open and every question goes through it (AgySession), so the CLI starts
+  once instead of on every step: each step takes a few seconds, not ten. AGENT_SESSION=off goes back
+  to one CLI run per step. The CLI is a coding assistant with its own file, shell and browser tools.
+  It runs in an empty folder with the CLI's strict permission mode, so any tool it tries is refused
+  (headless mode cannot ask for approval), and a reply that used a tool is thrown away. It must reply
+  in JSON: either the catalog lookups it wants, or its answer.
 - ollama: a model on this computer through Ollama. Free and offline, but slow on a laptop.
 
 Either way the lookups are done by agent/tools.py, so every value comes from the catalog with its
@@ -15,12 +17,15 @@ datasheet and page. AGENT_MODEL picks the model.
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -42,6 +47,12 @@ REFUSAL = ("I can only answer questions about the products in the NVIDIA Marketp
 AGY_SETTINGS = json.dumps({"toolPermission": "strict"})
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\((?:https?://|www\.)[^)]*\)")
 BARE_LINK = re.compile(r"(?:https?://|www\.)[^\s)\]]*[^\s)\].,;:!?]")  # not a full stop after it
+
+# One open CLI session for all questions (see AgySession). It is restarted after this many questions,
+# so earlier questions do not pile up in its memory.
+SESSION = os.environ.get("AGENT_SESSION", "on").lower() not in ("off", "0", "no", "false")
+MAX_SESSION_QUESTIONS = 10
+TURN_TIMEOUT = 300  # seconds for one step
 
 AGY = os.environ.get("AGY_PATH") or shutil.which("agy") or str(Path.home() / ".gemini" / "bin" / "agy")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
@@ -133,6 +144,9 @@ REPLY_SCHEMA = {
     "required": ["action"],
 }
 def _ask_antigravity(question, history, catalog, model):
+    if SESSION:
+        with _session_lock:  # one question at a time: its steps must follow each other in the session
+            return _ask_in_session(question, history, catalog, model)
     steps, results = [], []
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         must_answer = round_no == MAX_TOOL_ROUNDS
@@ -142,21 +156,35 @@ def _ask_antigravity(question, history, catalog, model):
             return REFUSAL, steps
         calls = reply.get("calls") or []
         if reply.get("action") == "call_tools" and calls and not must_answer:
-            for call in calls:
-                name = call.get("tool", "")
-                arguments = {k: v for k, v in (call.get("arguments") or {}).items() if v is not None}
-                if name == "get_product":
-                    arguments = {"name": arguments.get("name", "")}
-                else:
-                    arguments.pop("name", None)
-                steps.append({"tool": name, "arguments": arguments})
-                results.append(f"You called {name}({json.dumps(arguments, ensure_ascii=False)}). "
-                               f"Result:\n{run_tool(catalog, name, arguments)}")
+            results += _run_calls(catalog, calls, steps)
             continue
         answer = (reply.get("answer") or "").strip()
         if answer:
             return answer, steps
-    return "I could not finish that answer. Please ask again, or ask a narrower question.", steps
+    return UNFINISHED, steps
+
+
+UNFINISHED = "I could not finish that answer. Please ask again, or ask a narrower question."
+REPLY_FORMAT = ('Reply in JSON. To look something up: {"action": "call_tools", "calls": [{"tool": "...", '
+                '"arguments": {...}}]} (several calls at once are fine). When the tool results are enough '
+                'to answer: {"action": "answer", "answer": "<your answer in Markdown>"}.')
+ANSWER_NOW = 'Answer now with what you have: reply {"action": "answer", "answer": "..."}.'
+
+
+def _run_calls(catalog, calls, steps) -> list[str]:
+    """Run the catalog lookups the model asked for; record them in steps; return their results as text."""
+    results = []
+    for call in calls:
+        name = call.get("tool", "")
+        arguments = {k: v for k, v in (call.get("arguments") or {}).items() if v is not None}
+        if name == "get_product":
+            arguments = {"name": arguments.get("name", "")}
+        else:
+            arguments.pop("name", None)
+        steps.append({"tool": name, "arguments": arguments})
+        results.append(f"You called {name}({json.dumps(arguments, ensure_ascii=False)}). "
+                       f"Result:\n{run_tool(catalog, name, arguments)}")
+    return results
 
 
 def _antigravity_prompt(catalog, history, question, results, must_answer) -> str:
@@ -180,12 +208,7 @@ def _antigravity_prompt(catalog, history, question, results, must_answer) -> str
     parts.append(f"<question>\n{question}\n</question>")
     if results:
         parts.append("<tool_results>\n" + "\n\n".join(results) + "\n</tool_results>")
-    if must_answer:
-        parts.append('Answer now with what you have: reply {"action": "answer", "answer": "..."}.')
-    else:
-        parts.append('Reply in JSON. To look something up: {"action": "call_tools", "calls": [{"tool": "...", '
-                     '"arguments": {...}}]} (several calls at once are fine). When the tool results are enough '
-                     'to answer: {"action": "answer", "answer": "<your answer in Markdown>"}.')
+    parts.append(ANSWER_NOW if must_answer else REPLY_FORMAT)
     return "\n\n".join(parts)
 
 
@@ -230,6 +253,193 @@ def _agy(prompt: str, model: str) -> dict:
         except json.JSONDecodeError:
             reply = {"action": "answer", "answer": text}
     return reply
+
+
+# ------------------------------------------------------------------ One open Antigravity session
+
+NEW_QUESTION = ("A new question starts here. Earlier questions in this session are finished: answer this one "
+                "only from the overview and from the tool results you get for this question, and look up "
+                "again rather than reuse earlier results.")
+# Step types the CLI reports for a plain reply. "tool" means it reached for one of its own tools.
+REPLY_STEPS = {"user_input", "agent_response", "finish"}
+
+
+def session_command(model: str) -> list[str]:
+    return [AGY, "--input-format", "stream-json", "--output-format", "stream-json", "--model", model,
+            "--json-schema", json.dumps(REPLY_SCHEMA), "--disable-slash-commands", "--sandbox",
+            "--settings", AGY_SETTINGS, "-p="]
+
+
+class AgySession:
+    """One Antigravity CLI process kept open. Each message sent to it is one step of a question.
+
+    It runs in its own empty folder with the CLI's tools refused (strict mode, as for single runs).
+    After every step the folder must still be empty and no tool may have been tried, or the step's
+    reply is thrown away and the session is closed.
+    """
+
+    def __init__(self, model: str):
+        self.model = model
+        self.questions = 0
+        self.workspace = tempfile.mkdtemp(prefix="agent-agy-session-")
+        self.stderr: list[str] = []
+        self.events: queue.Queue = queue.Queue()
+        try:
+            self.process = subprocess.Popen(session_command(model), cwd=self.workspace, stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                            encoding="utf-8", bufsize=1)
+        except FileNotFoundError as error:
+            shutil.rmtree(self.workspace, ignore_errors=True)
+            raise ModelError("The Antigravity CLI (agy) was not found. Set AGY_PATH to the agy program.") from error
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+
+    def _read_stdout(self):
+        for line in self.process.stdout:
+            self.events.put(line)
+        self.events.put(None)  # the CLI stopped
+
+    def _read_stderr(self):
+        for line in self.process.stderr:
+            self.stderr.append(line.rstrip())
+
+    def alive(self) -> bool:
+        return self.process.poll() is None
+
+    def close(self):
+        try:
+            if self.alive():
+                self.process.stdin.close()
+                self.process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if self.alive():
+            self.process.kill()
+            self.process.wait(timeout=5)
+        shutil.rmtree(self.workspace, ignore_errors=True)
+
+    def step(self, prompt: str, timeout: float = TURN_TIMEOUT) -> dict:
+        """Send one message and return the model's JSON reply."""
+        errors_before = len(self.stderr)
+        try:
+            self.process.stdin.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
+            self.process.stdin.flush()
+        except OSError as error:
+            raise ModelError("Antigravity stopped unexpectedly. Ask again.") from error
+        deadline = time.time() + timeout
+        step_types, result = set(), None
+        while result is None:
+            try:
+                line = self.events.get(timeout=max(0.1, deadline - time.time()))
+            except queue.Empty:
+                raise ModelError(f"Antigravity did not answer within {timeout // 60:.0f} minutes. Try again.") from None
+            if line is None:
+                detail = " ".join(self.stderr[-3:])
+                if "login" in detail.lower() or "sign in" in detail.lower():
+                    raise ModelError("Antigravity is not signed in. Run: agy login")
+                raise ModelError("Antigravity stopped unexpectedly. Ask again.")
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("event") == "step_update":
+                step_types.add((event.get("step_update") or {}).get("step_type"))
+            elif event.get("event") == "result":
+                result = event.get("result") or {}
+        new_errors = " ".join(self.stderr[errors_before:])
+        if "tool" in step_types or "auto-denied" in new_errors or os.listdir(self.workspace):
+            raise ToolRefused("The model tried to use a tool of its own, and the reply was not used.")
+        if result.get("status") != "SUCCESS":
+            raise ModelError(f"Antigravity did not finish: {result.get('status')} {result.get('error', '')}".strip())
+        # The JSON reply belongs to this step only when the step ended with a "finish": after a refused
+        # tool the CLI repeats the previous step's reply, so then only the text is read.
+        reply = result.get("structured_output") if "finish" in step_types else None
+        return reply if isinstance(reply, dict) else _reply_from_text(result.get("response") or "")
+
+
+def _reply_from_text(text: str) -> dict:
+    """The model's reply when only its text came back: the last JSON object in it, or the text as the answer."""
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip()).strip()
+    if not text:
+        raise ModelError("Antigravity returned an empty reply. Try again.")
+    decoder, found, i = json.JSONDecoder(), None, text.find("{")
+    while i != -1:
+        try:
+            value, end = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(value, dict) and "action" in value:
+            found = value
+        i = text.find("{", end)
+    return found or {"action": "answer", "answer": text}
+
+
+_session: AgySession | None = None
+_session_lock = threading.Lock()
+
+
+def _open_session(model: str) -> AgySession:
+    """The open session for this model, started (or restarted) when needed."""
+    global _session
+    if _session and (_session.model != model or not _session.alive() or _session.questions >= MAX_SESSION_QUESTIONS):
+        close_session()
+    if _session is None:
+        _session = AgySession(model)
+    return _session
+
+
+def close_session():
+    global _session
+    if _session is not None:
+        _session.close()
+        _session = None
+
+
+atexit.register(close_session)
+
+
+def warm_up(model: str | None = None, backend: str | None = None) -> float:
+    """Start the session before the first question, so that question does not wait for the CLI to start."""
+    if not SESSION or (backend or BACKEND) != "antigravity":
+        return 0.0
+    started = time.time()
+    with _session_lock:
+        session = _open_session(model or default_model("antigravity"))
+        try:
+            session.step('A program will send you product questions. For now reply {"action": "answer", "answer": "READY"}.')
+        except ModelError:
+            close_session()
+            raise
+    return round(time.time() - started, 1)
+
+
+def _ask_in_session(question, history, catalog, model):
+    session = _open_session(model)
+    session.questions += 1
+    steps: list = []
+    prompt = NEW_QUESTION + "\n\n" + _antigravity_prompt(catalog, history, question, [], False)
+    try:
+        for round_no in range(MAX_TOOL_ROUNDS + 1):
+            reply = session.step(prompt)
+            calls = reply.get("calls") or []
+            if reply.get("action") == "call_tools" and calls and round_no < MAX_TOOL_ROUNDS:
+                results = _run_calls(catalog, calls, steps)
+                last = round_no + 1 == MAX_TOOL_ROUNDS
+                prompt = ("<tool_results>\n" + "\n\n".join(results) + "\n</tool_results>\n\n"
+                          + (ANSWER_NOW if last else REPLY_FORMAT))
+                continue
+            answer = (reply.get("answer") or "").strip()
+            if answer:
+                return answer, steps
+            prompt = ANSWER_NOW
+        return UNFINISHED, steps
+    except ToolRefused:
+        close_session()  # start clean: the attempt stays out of later questions
+        return REFUSAL, steps
+    except ModelError:
+        close_session()  # the next question starts a new session
+        raise
 
 
 # ------------------------------------------------------------------ Ollama

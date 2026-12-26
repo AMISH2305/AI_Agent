@@ -125,3 +125,15 @@ def test_libraries_are_pinned_with_checksums():
     for tag in tags:
         assert re.search(r'integrity="sha384-[A-Za-z0-9+/=]{64}"', tag) and 'crossorigin="anonymous"' in tag
         assert re.search(r"@\d+\.\d+\.\d+/", tag), "exact version, so the checksum stays valid"
+
+
+def test_a_busy_port_gives_a_plain_message(monkeypatch, capsys):
+    import socket
+    import agent.__main__ as chat
+    monkeypatch.setattr(chat, "status", lambda *_: "ok")
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        assert chat.main(["--port", str(port), "--no-browser"]) == 2
+    assert "already in use" in capsys.readouterr().err

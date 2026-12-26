@@ -25,6 +25,8 @@ def _success(answer: str) -> str:
 
 
 def _fake_cli(monkeypatch, stdout="", stderr="", write_file=False):
+    """A stand-in for one CLI run per step (AGENT_SESSION=off). The open session is tested in test_agent_session.py."""
+    monkeypatch.setattr(llm, "SESSION", False)
     folders = []
 
     def run(command, cwd, **_):

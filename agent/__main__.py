@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import hashlib
 import json
 import re
+import signal
 import sys
 import threading
 import webbrowser
@@ -26,7 +28,7 @@ from pathlib import Path
 
 from .catalog import load_catalog
 from .demo import BACKEND_NAME, demo_questions
-from .llm import BACKEND, ModelError, ask, default_model, status
+from .llm import BACKEND, SESSION, ModelError, ask, close_session, default_model, status, warm_up
 
 PAGE = Path(__file__).resolve().parent / "web" / "index.html"
 MAX_QUESTION = 2000
@@ -118,6 +120,20 @@ def make_handler(catalog, backend: str, model: str):
     return Handler
 
 
+def _stop(*_):
+    raise KeyboardInterrupt
+
+
+def _warm_up(model: str, backend: str) -> None:
+    """Open the Antigravity session now, so the first question does not wait for the CLI to start."""
+    print("Starting the Antigravity session...", flush=True)
+    try:
+        print(f"Antigravity session ready ({warm_up(model, backend)} s). Questions now go through it.", flush=True)
+    except ModelError as error:
+        print(f"Could not start the Antigravity session yet: {error} It will be tried again at the first question.",
+              file=sys.stderr, flush=True)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m agent", description="Start the product assistant's chat page.")
     parser.add_argument("--port", type=int, default=8765)
@@ -132,18 +148,30 @@ def main(argv: list[str]) -> int:
         print(problem, file=sys.stderr)
         return 2
     catalog = load_catalog()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(catalog, args.backend, model))
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(catalog, args.backend, model))
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+        print(f"Port {args.port} is already in use, probably by a chat page that is still running in another "
+              f"terminal window. Stop that one (press Ctrl+C in its window), or start this one on another port: "
+              f"python -m agent --port {args.port + 1}", file=sys.stderr)
+        return 2
     url = f"http://127.0.0.1:{args.port}"
     print(f"Product assistant: {url}  ({model} through {BACKEND_NAME[args.backend]}, "
           f"{len(catalog.products)} products). Press Ctrl+C to stop.")
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
+    if args.backend == "antigravity" and SESSION:
+        threading.Thread(target=_warm_up, args=(model, args.backend), daemon=True).start()
+    signal.signal(signal.SIGTERM, _stop)  # a plain `kill` closes the session too, like Ctrl+C
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
         server.server_close()
+        close_session()
     return 0
 
 

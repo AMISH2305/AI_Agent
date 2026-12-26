@@ -47,7 +47,7 @@ For the sales rep, to read before Tuesday's dry run and Thursday's 30-minute cal
 2. Then the engineers' questions: 1 and 2.
 3. End on 5, so the last thing they see is the assistant declining to guess.
 
-Each answer takes 20 to 40 seconds. Use the wait to say what a careless answer would get wrong, the "trap" under each question.
+Each answer takes about 5 to 20 seconds. Use the wait to say what a careless answer would get wrong, the "trap" under each question.
 
 ### Question 1: look up a spec, and where it is in the datasheet
 
@@ -309,8 +309,8 @@ Where I didn't know, I assumed:
 ## 6. Running the demo
 
 - **Setup:** the FDE runs the assistant from their laptop. `python -m agent` opens a chat page, and nothing is installed on NVIDIA Marketplace's side.
-- **Speed:** answers take 20 to 40 seconds, and longer if Google's service is slow.
-- **Backup:** the assistant's full answers in this pack were recorded on 26 December 2026. Use them if the live demo is slow or down.
+- **Speed:** answers take about 5 to 20 seconds, and longer if Google's service is slow. Start the chat page a minute early: it opens its connection to the model once, and every answer after that is quicker.
+- **Backup:** the assistant's full answers in this pack were recorded on 26 December 2026. Use them if the live demo is slow or down. The times shown with them are from before the assistant kept one connection open, which is why they read 23 to 36 seconds.
 - **Wording:** it changes a little from run to run. The facts and pages always come from the catalog.
 - **Limits:** it's a demo. It isn't connected to their website, and it knows only these 20 datasheets.
 

@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 from .catalog import load_catalog
-from .llm import BACKEND, ModelError, ask, default_model, status
+from .llm import BACKEND, SESSION, ModelError, ask, default_model, status, warm_up
 
 HERE = Path(__file__).resolve().parent
 QUERIES = HERE / "demo_queries.md"
@@ -58,6 +58,11 @@ def main(argv: list[str]) -> int:
     chosen = args.numbers or list(range(1, len(questions) + 1))
     catalog = load_catalog()
     failed = 0
+    if args.backend == "antigravity" and SESSION:
+        try:  # all questions then go through one open session
+            print(f"Antigravity session started in {warm_up(model, args.backend)} s.", flush=True)
+        except ModelError as error:
+            print(f"Could not start the Antigravity session yet: {error}", file=sys.stderr, flush=True)
     parts = [f"# Demo answers\n\nRecorded {date.today().isoformat()} with {model} through "
              f"{BACKEND_NAME[args.backend]}. Each answer is the agent's own text, unedited. What a correct "
              "answer contains is in demo_queries.md.\n"]

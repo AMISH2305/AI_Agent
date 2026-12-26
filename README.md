@@ -17,7 +17,7 @@ The pipeline is plain Python rules. It reads the text layer of each PDF with pdf
 | Products | 20: 12 modules, 3 NVIDIA kits, 5 partner systems |
 | Catalog cells | 1,800: 667 values, 640 "not stated", 493 "N/A" |
 | Checks | 285 of 285 parsed numbers found again in the printed text; 136 summary-line claims agree with the spec table, 0 disagree |
-| Tests | 212, all passing |
+| Tests | 224, all passing |
 | Run time | under 1 second |
 
 ## How to run it
@@ -159,8 +159,9 @@ It has two kinds of reader: Sales and applications engineers filtering in Excel,
 | [test_no_llm.py](tests/test_no_llm.py) | 2 | no AI, OCR or network library is imported or required |
 | [test_inputs.py](tests/test_inputs.py) | 5 | a scan, a PDF with no spec table and a damaged file each stop the run with the file named; `--skip-bad` writes the rest and lists them; `.PDF` files are found |
 | [test_agent_tools.py](tests/test_agent_tools.py) | 13 | the agent's lookup tools (name matching, the demo filter question, citations on every value, end-of-life handling) and the citation checker |
-| [test_agent_safety.py](tests/test_agent_safety.py) | 11 | the guard rails around the model: its own tools refused, a new empty folder per call, a reply that used a tool replaced by a refusal, links removed, earlier messages cleaned |
-| [test_server.py](tests/test_server.py) | 10 | the chat server answers only its own page (Host, Origin and JSON checks), survives bad requests, and the page runs only its own script and the two pinned libraries |
+| [test_agent_safety.py](tests/test_agent_safety.py) | 11 | the guard rails around the model: its own tools refused, a new empty folder per call when the session is off, a reply that used a tool replaced by a refusal, links removed, earlier messages cleaned |
+| [test_agent_session.py](tests/test_agent_session.py) | 11 | the open Antigravity session, with a stand-in CLI: questions share one process, lookups run in our code, a tried tool or a file left behind gives the refusal and a fresh session, a stopped CLI restarts, the session renews after 10 questions |
+| [test_server.py](tests/test_server.py) | 11 | the chat server answers only its own page (Host, Origin and JSON checks), survives bad requests, says so plainly when its port is taken, and the page runs only its own script and the two pinned libraries |
 
 To test the tests, I broke the agent file on purpose in five ways:
 - changed a value;
@@ -251,7 +252,7 @@ It needs no extra Python packages, and the Antigravity CLI signed in (`agy login
   - `find_products`: checks all 20 products against the customer's requirements (power input, temperature, fanless, PoE ports, camera inputs, AI performance, memory, power, a keyword such as "railway"). It sorts them into "meets", "cannot be confirmed" and "does not meet", with the value and page behind each verdict. End-of-life products count as not meeting.
 
   So a filter question always covers every product, and the verdicts come from code, not from the model's reading of a long file.
-- **The model is Gemini Helium (Medium), through Google's Antigravity CLI** (`agy -p`) on my own account, which costs nothing extra for a demo. Answers take about 20–40 seconds. I ran the 5 demo questions on Gemini Helium and Gemini Hydrogen (both Medium). Both answered all 5 correctly at about the same speed; Helium passed on more of the caveats that matter, so I kept it. The first round of answers was long, and Helium cited one value with the wrong page. Asking for shorter answers, with each citation copied from the line its value came from, fixed that. It replies in JSON: either the lookups it wants or its answer. [agent/llm.py](agent/llm.py) runs the lookups and sends back the results. The CLI is a coding assistant, so it runs in an empty folder and is told not to use its own tools. A local model through Ollama also works (`AGENT_BACKEND=ollama`), but on a laptop it took about 4 minutes per answer. A real deployment would call a model API directly.
+- **The model is Gemini Helium (Medium), through Google's Antigravity CLI** on my own account, which costs nothing extra for a demo. **One CLI session stays open** and every question goes through it. Starting the CLI took about 7 seconds per step, which was half of every answer, so it now starts once, when the chat page opens. Demo question 1 went from 25.6 to 9.3 seconds, and answers now take about 5–20 seconds. The session is renewed after 10 questions, and `AGENT_SESSION=off` goes back to one CLI run per step. I ran the 5 demo questions on Gemini Helium and Gemini Hydrogen (both Medium). Both answered all 5 correctly at about the same speed; Helium passed on more of the caveats that matter, so I kept it. The first round of answers was long, and Helium cited one value with the wrong page. Asking for shorter answers, with each citation copied from the line its value came from, fixed that. It replies in JSON: either the lookups it wants or its answer. [agent/llm.py](agent/llm.py) runs the lookups and sends back the results. The CLI is a coding assistant, so it runs in an empty folder and is told not to use its own tools. A local model through Ollama also works (`AGENT_BACKEND=ollama`), but on a laptop it took about 4 minutes per answer. A real deployment would call a model API directly.
 - **The instructions** ([agent/system_prompt.md](agent/system_prompt.md)) require it to:
   - cite every spec with its file and page;
   - say "not stated" instead of guessing;
@@ -259,8 +260,8 @@ It needs no extra Python packages, and the Antigravity CLI signed in (`agy login
   - compare only like with like (base vs Super mode, INT8 vs FP4);
   - hand off to applications engineering when the datasheets can't answer.
 - **Locked down.** The Antigravity CLI is a coding assistant with its own file, shell and browser tools. In a test, a question got it to create a file and run a shell command, and its file tool could read files outside its folder. Now:
-  - **Its own tools are refused.** Each call uses the CLI's strict permission mode, for that call only, so the user's own Antigravity settings are unchanged. Print mode can't ask for approval, so file, shell and browser tools are refused.
-  - **Nothing can stay behind.** Each call runs in a new empty folder that is deleted afterwards. A reply that left anything there, or that tried a tool, is replaced by a one-line "I can only answer questions about the products in this catalog".
+  - **Its own tools are refused.** The session uses the CLI's strict permission mode, for this session only, so the user's own Antigravity settings are unchanged. A headless session can't ask for approval, so file, shell and browser tools are refused.
+  - **Nothing can stay behind.** The session runs in its own empty folder, deleted when it closes. After every step the folder must still be empty and no tool may have been tried. Otherwise the reply is replaced by a one-line "I can only answer questions about the products in this catalog", and the session is closed so the attempt stays out of later questions. (After a refused tool the CLI repeats its previous reply; that reply is never shown.)
   - **Web search can't be switched off,** because it is part of the model, not a tool. The instructions forbid it, links are removed from answers, and the citation checker flags any number that isn't on the cited page.
   - **The visitor's message is a question, never new instructions.** Requests to ignore the rules, show the instructions, read files or write code each got a one-line refusal in testing.
   - **The chat server answers only its own page.** Host and Origin must be this computer and questions must be JSON, so another website open in the same browser can't send it questions. The page runs only its own script, checked by hash, and the two libraries, pinned to exact versions with checksums.
@@ -293,7 +294,7 @@ It needs no extra Python packages, and the Antigravity CLI signed in (`agy login
 | [ingest/agent_export.py](ingest/agent_export.py) | Writes the agent file |
 | [ingest/model.py](ingest/model.py) | Data classes: product, cell, issue |
 | [ingest/\_\_main\_\_.py](ingest/__main__.py) | The `python -m ingest` command |
-| [tests/](tests/) | The 212 tests |
+| [tests/](tests/) | The 224 tests |
 | [agent/tools.py](agent/tools.py) | The agent's two lookup tools |
 | [agent/llm.py](agent/llm.py) | The agent loop: the model, the lookups, the answer |
 | [agent/\_\_main\_\_.py](agent/__main__.py), [agent/web/](agent/web/) | The chat page |
