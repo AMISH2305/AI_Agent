@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+# Source PDFs are not part of the repo (the brief does not need them)
+datasheets/
+*.pdf
+# Excel lock files
+~$*

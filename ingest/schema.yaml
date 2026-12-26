@@ -1,0 +1,686 @@
+# Catalog schema: one entry per catalog field, in the order the columns appear in the Catalog sheet.
+#
+#   id          column ID (snake_case, unit at the end), used in the Sources and Fields sheets
+#   label       plain-English name: the column heading in the Catalog sheet and the agent file
+#   group       column group (see "groups")
+#   type        how the printed value is parsed: text, number, integer, range, bool, list,
+#               temperature, speed, connector, dimensions, basis
+#   unit        unit the printed value should carry; a different unit is flagged in Review
+#   labels      datasheet attribute names that feed this field. Matching ignores case and spacing,
+#               so a new vendor's wording is handled by adding it here, not by changing code.
+#   from        where the value comes from when the spec table has no row for it:
+#               title, metadata, summary, rule or link. Any column can also be filled by a claim in
+#               the summary line (see summary.py) or from another datasheet (see links.py); the
+#               Fields sheet counts where each column's values actually came from.
+#   applies_to  product categories the field applies to: module, kit, system (default: all three).
+#               For other categories the cell is written as N/A ("does not apply"),
+#               which is different from "not stated" ("applies, but the datasheet does not say").
+#   core        true if a missing value is worth listing in the Review sheet, or a list of the
+#               categories it is a key spec for (default: none)
+#   catalog     false keeps the value in the Sources sheet only; "why" gives the reason
+#   columns     for fields that produce two columns (ranges, connector), their IDs;
+#               column_labels gives each one's heading
+#   why         the customer or sales question the field answers
+
+groups:
+  identity:   {label: Identity, color: "D9E1F2"}
+  ai:         {label: AI performance, color: "E2EFDA"}
+  compute:    {label: Compute, color: "EDEDED"}
+  memory:     {label: Memory and storage, color: "FFF2CC"}
+  power:      {label: Power, color: "FCE4D6"}
+  thermal:    {label: Thermal and environment, color: "DDEBF7"}
+  camera:     {label: Cameras, color: "E4DFEC"}
+  network:    {label: Networking, color: "D0E8E4"}
+  io:         {label: I/O and expansion, color: "F2F2F2"}
+  mechanical: {label: Mechanical, color: "EAE3D5"}
+  software:   {label: Software and compliance, color: "E8F0D8"}
+  source:     {label: Source, color: "D9D9D9"}
+
+fields:
+  # ---------------------------------------------------------------- identity
+  - id: product_name
+    label: Product name
+    group: identity
+    from: title
+    why: "Name exactly as printed at the top of the datasheet."
+  - id: manufacturer
+    label: Manufacturer
+    group: identity
+    labels: [Manufacturer]
+    from: metadata
+    core: true
+    why: "Customers and distributors search by brand."
+  - id: product_id
+    label: Product ID
+    group: identity
+    from: rule
+    why: "Stable key that joins the sheets and links each system to its module."
+  - id: product_type
+    label: Product type
+    group: identity
+    labels: [Device Type]
+    from: rule
+    core: true
+    why: "Separates bare modules, which need a carrier board, from kits and ready-to-deploy systems."
+  - id: platform
+    label: Platform
+    group: identity
+    labels: [Compute Platforms]
+    why: "Jetson (edge AI) or IGX (industrial and medical, with functional safety)."
+  - id: module_family
+    label: Module family
+    group: identity
+    labels: [Compute Module Families]
+    core: true
+    why: "The module family a product is, or is built on. Answers compatibility and upgrade questions."
+  - id: built_on_module
+    label: Built on module
+    group: identity
+    labels: [Compute Modules]
+    from: summary
+    applies_to: [kit, system]
+    why: "Which module is inside a kit or system."
+  - id: built_on_module_id
+    label: Built on module (catalog ID)
+    group: identity
+    from: link
+    applies_to: [kit, system]
+    why: "Points to that module's own row, so its specs can be looked up. Blank unless that exact module is in the catalog."
+  - id: product_line
+    label: Product line
+    group: identity
+    labels: [Product Line]
+    applies_to: [system]
+    why: "Partner product series."
+  - id: lifecycle_status
+    label: Lifecycle status
+    group: identity
+    labels: [Lifecycle Status]
+    core: true
+    why: "End-of-life products should not be offered for new designs."
+  - id: lifecycle_until
+    label: Available until (year)
+    group: identity
+    type: integer
+    from: summary
+    why: "Guaranteed availability matters to industrial buyers."
+  - id: part_number
+    label: Part number
+    group: identity
+    from: summary
+    why: "Distributors quote and order by part number."
+  - id: list_price_usd
+    label: List price (USD)
+    group: identity
+    type: number
+    unit: USD
+    from: summary
+    why: "Only one datasheet states a price. Every other price question goes to Sales."
+
+  # ---------------------------------------------------------------- AI performance
+  - id: ai_perf_tops
+    label: AI performance, base (TOPS)
+    group: ai
+    type: number
+    unit: TOPS
+    labels: ["Max AI Performance (TOPS)"]
+    core: true
+    why: "The first number customers compare when sizing a model."
+  - id: ai_perf_tops_super
+    label: AI performance, Super mode (TOPS)
+    group: ai
+    type: number
+    unit: TOPS
+    labels: ["Max AI Performance, Super mode (TOPS)"]
+    why: "Super mode raises performance at a higher power envelope. Quote it together with that power."
+  - id: ai_perf_basis
+    label: AI performance basis
+    group: ai
+    type: basis
+    labels: [AI Performance Basis]
+    from: summary
+    why: "Precision and sparsity behind the AI figures. TOPS are only comparable on the same basis: INT8 sparse is about twice INT8 dense."
+  - id: fp4_tflops
+    label: FP4 AI performance (TFLOPS)
+    group: ai
+    type: number
+    unit: TFLOPS
+    labels: ["Max FP4 AI Performance (TFLOPS)"]
+    why: "Headline figure for Blackwell (Thor) products. Not comparable with INT8 TOPS."
+  - id: fp32_tflops
+    label: FP32 performance, base (TFLOPS)
+    group: ai
+    type: number
+    unit: TFLOPS
+    labels: [Max FP32 TFLOPS]
+    why: "The one performance figure given across every GPU generation."
+  - id: fp32_tflops_super
+    label: FP32 performance, Super mode (TFLOPS)
+    group: ai
+    type: number
+    unit: TFLOPS
+    labels: ["Max FP32 TFLOPS, Super mode"]
+    why: "FP32 at the Super mode power envelope."
+  - id: fp16_tflops
+    label: FP16 performance (TFLOPS)
+    group: ai
+    type: number
+    unit: TFLOPS
+    from: summary
+    why: "Only AI figure given for Jetson Nano and TX2, which have no TOPS rating."
+
+  # ---------------------------------------------------------------- compute
+  - id: gpu_architecture
+    label: GPU architecture
+    group: compute
+    labels: [GPU Architecture]
+    core: true
+    why: "Generation (Maxwell to Blackwell) decides software support and efficiency."
+  - id: gpu_cuda_cores
+    label: GPU CUDA cores
+    group: compute
+    type: integer
+    labels: [GPU CUDA Cores]
+    core: true
+    why: "GPU size within a generation."
+  - id: gpu_tensor_cores
+    label: GPU Tensor cores
+    group: compute
+    type: integer
+    labels: [Tensor Cores]
+    why: "Tensor cores run AI inference; 0 means the GPU has none."
+  - id: cpu_cores
+    label: CPU cores
+    group: compute
+    type: integer
+    labels: [CPU Cores]
+    core: true
+    why: "Headroom for pre-processing, ROS nodes and application code."
+  - id: cpu_description
+    label: CPU
+    group: compute
+    from: summary
+    why: "CPU type (for example Cortex-A78AE) is only given in the summary line."
+  - id: nvdla_engines
+    label: NVDLA engines
+    group: compute
+    type: integer
+    labels: [NVDLA Engines]
+    why: "Deep-learning accelerators that take inference load off the GPU."
+  - id: dgpu_support
+    label: Discrete GPU support
+    group: compute
+    type: bool
+    from: summary
+    why: "IGX boards can add a discrete GPU, which changes performance and power."
+  - id: functional_safety
+    label: Functional safety
+    group: compute
+    from: summary
+    why: "Needed for safety-critical robots and medical devices."
+
+  # ---------------------------------------------------------------- memory and storage
+  - id: memory_gb
+    label: Memory (GB)
+    group: memory
+    type: number
+    unit: GB
+    labels: [Memory]
+    core: true
+    why: "Decides which models fit, especially large vision and language models."
+  - id: memory_type
+    label: Memory type
+    group: memory
+    labels: [Memory Type]
+    why: "LPDDR generation; goes with bandwidth."
+  - id: memory_bandwidth_gbs
+    label: Memory bandwidth, base (GB/s)
+    group: memory
+    type: number
+    unit: GB/s
+    labels: ["Memory Bandwidth (GB/s)"]
+    why: "Often the real limit for large-model inference."
+  - id: memory_bandwidth_super_gbs
+    label: Memory bandwidth, Super mode (GB/s)
+    group: memory
+    type: number
+    unit: GB/s
+    labels: ["Memory Bandwidth, Super mode (GB/s)"]
+    why: "Bandwidth at the Super mode power envelope."
+  - id: memory_ecc
+    label: ECC memory
+    group: memory
+    type: bool
+    from: summary
+    why: "Error-correcting memory is required in some industrial and medical designs."
+  - id: storage_gb
+    label: Onboard storage (GB)
+    group: memory
+    type: number
+    unit: GB
+    labels: [Onboard Storage]
+    why: "Storage for the OS, models and recorded data."
+  - id: drive_bays_2_5in
+    label: 2.5-inch drive bays
+    group: memory
+    type: integer
+    labels: ['2.5" Drive Bays']
+    applies_to: [kit, system]
+    why: "Room for extra storage, for example video recording."
+
+  # ---------------------------------------------------------------- power
+  - id: power
+    label: Power envelope, base (W)
+    group: power
+    type: range
+    unit: W
+    labels: [Power Envelope]
+    columns: [power_min_w, power_max_w]
+    column_labels: ["Power envelope, base: min (W)", "Power envelope, base: max (W)"]
+    applies_to: [module, kit]
+    core: true
+    why: "Module power across its power modes. Decides thermal design and battery life."
+  - id: power_super
+    label: Power envelope, Super mode (W)
+    group: power
+    type: range
+    unit: W
+    labels: ["Power Envelope, Super mode"]
+    columns: [power_super_min_w, power_super_max_w]
+    column_labels: ["Power envelope, Super mode: min (W)", "Power envelope, Super mode: max (W)"]
+    applies_to: [module, kit]
+    why: "Power needed to reach the Super mode figures."
+  - id: max_power_consumption_w
+    label: Max power consumption (W)
+    group: power
+    type: number
+    unit: W
+    labels: [Max Power Consumption]
+    from: summary
+    applies_to: [kit, system]
+    why: "Whole-system draw, for sizing the power supply."
+  - id: input_voltage
+    label: Power input (V)
+    group: power
+    type: range
+    unit: V
+    labels: [Power Input]
+    columns: [input_voltage_min_v, input_voltage_max_v]
+    column_labels: ["Power input: min (V)", "Power input: max (V)"]
+    applies_to: [kit, system]
+    core: true
+    why: "Must match the vehicle, machine or plant supply (12 V, 24 V, 48 V)."
+  - id: poe_standard
+    label: PoE standard
+    group: power
+    labels: [PoE Standard]
+    applies_to: [kit, system]
+    why: "802.3af (15.4 W per port) or 802.3at / PoE+ (30 W per port)."
+  - id: poe_budget_w
+    label: PoE power budget (W)
+    group: power
+    type: number
+    unit: W
+    labels: ["PoE Total Power Budget (W)"]
+    applies_to: [kit, system]
+    why: "Total power available to cameras powered over Ethernet."
+
+  # ---------------------------------------------------------------- thermal and environment
+  - id: operating_temp_min_c
+    label: Operating temperature, min (°C)
+    group: thermal
+    type: temperature
+    labels: [Min Operating Temp (device)]
+    applies_to: [kit, system]
+    core: true
+    why: "Ambient range the device is rated for. Outdoor and factory use needs a wide range."
+  - id: operating_temp_max_c
+    label: Operating temperature, max (°C)
+    group: thermal
+    type: temperature
+    labels: [Max Operating Temp (device)]
+    applies_to: [kit, system]
+    core: true
+    why: "Ambient range the device is rated for. Outdoor and factory use needs a wide range."
+  - id: operating_temp_note
+    label: Operating temperature condition
+    group: thermal
+    labels: [Operating Temp Condition]
+    applies_to: [kit, system]
+    why: "Conditions attached to the rating, such as required airflow."
+  - id: module_max_ttp_temp_c
+    label: Module max TTP temperature (°C)
+    group: thermal
+    type: temperature
+    labels: [Module Max TTP Temperature]
+    applies_to: [module]
+    why: "Limit at the module's thermal transfer plate. Not an ambient rating, so it is kept apart from operating temperature."
+  - id: module_max_junction_temp_c
+    label: Module max junction temperature (°C)
+    group: thermal
+    type: temperature
+    labels: [Module Max Junction Temperature]
+    applies_to: [module]
+    why: "Silicon temperature limit. Not an ambient rating."
+  - id: cooling
+    label: Cooling
+    group: thermal
+    labels: [Cooling]
+    applies_to: [kit, system]
+    why: "Fanless systems survive dust and vibration better."
+  - id: ip_rating
+    label: IP rating
+    group: thermal
+    labels: [IP Rating]
+    applies_to: [kit, system]
+    why: "Protection against dust and water, for example IP67 for outdoor use."
+  - id: humidity
+    label: Humidity rating
+    group: thermal
+    labels: [Humidity Rating]
+    why: "Humidity range the device is rated for."
+  - id: shock
+    label: Shock rating
+    group: thermal
+    labels: [Shock Rating]
+    why: "Needed for vehicles, robots and railway."
+  - id: vibration
+    label: Vibration rating
+    group: thermal
+    labels: [Vibration Rating]
+    why: "Needed for vehicles, robots and railway."
+
+  # ---------------------------------------------------------------- cameras
+  - id: mipi_csi_camera_inputs
+    label: MIPI CSI-2 camera inputs
+    group: camera
+    type: integer
+    labels: [MIPI Camera Inputs]
+    why: "Short-cable camera inputs, typical for compact vision designs."
+  - id: gmsl_camera_inputs
+    label: GMSL camera inputs
+    group: camera
+    type: integer
+    labels: [GMSL Camera Inputs]
+    applies_to: [kit, system]
+    why: "Long-cable automotive camera links, typical for vehicles and robots."
+
+  # ---------------------------------------------------------------- networking
+  - id: ethernet_ports
+    label: Ethernet ports
+    group: network
+    type: integer
+    labels: [Ethernet Ports]
+    from: summary
+    core: [kit, system]  # module datasheets list no ports, so a gap there is normal
+    why: "IP cameras and plant networks connect over Ethernet. RJ45 ports on kits and systems (SFP/QSFP cages have their own column); Ethernet interfaces on a module."
+  - id: max_ethernet_speed_gbps
+    label: Max Ethernet speed (Gb/s)
+    group: network
+    type: speed
+    labels: [Max Ethernet Speed]
+    from: summary
+    why: "Throughput for many camera streams or sensor data."
+  - id: sfp_qsfp_ports
+    label: SFP/QSFP ports
+    group: network
+    type: integer
+    labels: [SFP/QSFP Ports]
+    applies_to: [kit, system]
+    why: "Fibre or high-speed network cages."
+  - id: poe
+    label: PoE support
+    group: network
+    type: bool
+    labels: [PoE]
+    applies_to: [kit, system]
+    why: "Powers IP cameras over the network cable."
+  - id: poe_ports
+    label: PoE ports
+    group: network
+    type: integer
+    labels: [PoE Port Count]
+    applies_to: [kit, system]
+    why: "How many cameras can be powered directly."
+  - id: wifi_bluetooth
+    label: Wi-Fi / Bluetooth
+    group: network
+    type: bool
+    labels: [WiFi/Bluetooth]
+    from: summary
+    applies_to: [kit, system]
+    why: "Wireless connectivity."
+  - id: cellular
+    label: Cellular
+    group: network
+    labels: [Cellular]
+    applies_to: [kit, system]
+    why: "Remote sites without a wired network."
+  - id: sim_slot
+    label: SIM slot
+    group: network
+    type: bool
+    labels: [SIM Slot]
+    applies_to: [kit, system]
+    why: "Needed for cellular."
+
+  # ---------------------------------------------------------------- I/O and expansion
+  - id: usb_ports
+    label: USB ports
+    group: io
+    type: integer
+    labels: [USB Ports]
+    applies_to: [kit, system]
+    core: true
+    why: "USB cameras and peripherals."
+  - id: hdmi
+    label: HDMI
+    group: io
+    type: bool
+    labels: [HDMI]
+    applies_to: [kit, system]
+    why: "Local display output."
+  - id: displayport
+    label: DisplayPort
+    group: io
+    type: bool
+    labels: [DisplayPort]
+    applies_to: [kit, system]
+    why: "Local display output."
+  - id: serial_ports
+    label: Serial ports
+    group: io
+    type: integer
+    labels: [Serial Port Count]
+    applies_to: [kit, system]
+    why: "RS-232/422/485 for industrial equipment."
+  - id: can_ports
+    label: CAN ports
+    group: io
+    type: integer
+    labels: [CAN Port Count]
+    applies_to: [kit, system]
+    why: "Vehicle and robot buses."
+  - id: digital_io_channels
+    label: Digital I/O channels (total)
+    group: io
+    type: integer
+    labels: [Digital I/O Channels (Total)]
+    applies_to: [kit, system]
+    why: "Triggers, sensors and relays."
+  - id: digital_inputs
+    label: Digital inputs
+    group: io
+    type: integer
+    labels: [Digital Input Channels]
+    applies_to: [kit, system]
+    why: "Part of the digital I/O total."
+  - id: digital_outputs
+    label: Digital outputs
+    group: io
+    type: integer
+    labels: [Digital Output Channels]
+    applies_to: [kit, system]
+    why: "Part of the digital I/O total."
+  - id: m2_slot
+    label: M.2 support
+    group: io
+    type: bool
+    labels: [M.2 Slot]
+    applies_to: [kit, system]
+    why: "Expansion for storage, Wi-Fi or cellular modules."
+  - id: m2_slots
+    label: M.2 slot count
+    group: io
+    type: integer
+    labels: [M.2 Slot Count]
+    applies_to: [kit, system]
+    why: "How many M.2 cards fit."
+  - id: m2_slot_types
+    label: M.2 slot keys and sizes
+    group: io
+    type: list
+    labels: [M.2 Slots (Key / Size)]
+    applies_to: [kit, system]
+    why: "Which M.2 cards fit (B-key cellular, E-key Wi-Fi, M-key SSD)."
+  - id: mini_pcie_slots
+    label: Mini-PCIe slots
+    group: io
+    type: integer
+    labels: [Mini-PCIe Slot Count]
+    applies_to: [kit, system]
+    why: "Older expansion cards, often cellular."
+  - id: pcie_max_gen
+    label: PCIe generation (max)
+    group: io
+    type: integer
+    labels: [PCIe Max Generation]
+    from: summary
+    why: "Bandwidth for add-in cards and SSDs."
+  - id: sd_card
+    label: SD/TF card slot
+    group: io
+    type: bool
+    labels: [SD/TF Card]
+    applies_to: [kit, system]
+    why: "Removable storage."
+  - id: has_can
+    label: CAN bus
+    group: io
+    type: bool
+    labels: [CAN Bus]
+    applies_to: [kit, system]
+    catalog: false
+    why: "Repeats CAN ports. Kept in Sources and used only to check that the two agree."
+  - id: has_serial
+    label: Serial COM
+    group: io
+    type: bool
+    labels: [Serial COM]
+    applies_to: [kit, system]
+    catalog: false
+    why: "Repeats serial ports. Kept in Sources and used only to check that the two agree."
+  - id: has_digital_io
+    label: Digital I/O
+    group: io
+    type: bool
+    labels: [Digital IO]
+    applies_to: [kit, system]
+    catalog: false
+    why: "Repeats the digital I/O total. Kept in Sources and used only to check that the two agree."
+  - id: has_mini_pcie
+    label: Mini-PCIe
+    group: io
+    type: bool
+    labels: [mPCIe]
+    applies_to: [kit, system]
+    catalog: false
+    why: "Repeats Mini-PCIe slots. Kept in Sources and used only to check that the two agree."
+
+  # ---------------------------------------------------------------- mechanical
+  - id: form_factor
+    label: Module connector and size
+    group: mechanical
+    type: connector
+    labels: [Form Factor]
+    columns: [module_connector, module_size_mm]
+    column_labels: ["Module connector", "Module size (mm)"]
+    applies_to: [module, kit]
+    why: "Modules with the same connector and size can share a carrier board (pin compatibility)."
+  - id: dimensions_mm
+    label: Dimensions (mm)
+    group: mechanical
+    type: dimensions
+    labels: [Dimensions]
+    applies_to: [kit, system]
+    core: true
+    why: "Whether the unit fits the cabinet, vehicle or robot."
+  - id: weight_g
+    label: Weight (g)
+    group: mechanical
+    type: number
+    unit: g
+    labels: [Weight]
+    applies_to: [kit, system]
+    core: true
+    why: "Matters for drones and mobile robots."
+  - id: mounting
+    label: Mounting
+    group: mechanical
+    type: list
+    labels: [Mounting Type]
+    applies_to: [kit, system]
+    why: "DIN rail, wall or VESA mounting."
+  - id: compatible_with
+    label: Compatible with
+    group: mechanical
+    from: summary
+    why: "The vendor's own compatibility statement: which modules a module is pin-compatible with, or which modules a kit's carrier board takes. Answers drop-in replacement questions."
+
+  # ---------------------------------------------------------------- software and compliance
+  - id: sdk
+    label: SDK support
+    group: software
+    labels: [SDK Support]
+    why: "JetPack version decides which software stack and models run."
+  - id: certifications
+    label: Certifications
+    group: software
+    type: list
+    labels: [Certifications]
+    why: "Market access (CE, FCC) and sector approvals such as railway (EN 50155) or military (MIL-STD-810G)."
+  - id: application_domains
+    label: Application domains
+    group: software
+    type: list
+    labels: [Application Domains]
+    why: "Sectors the vendor targets."
+  - id: marketplace_listings
+    label: Marketplace listings
+    group: software
+    labels: [Marketplace Listings]
+    catalog: false
+    why: "Same value for every partner system, so it does not help anyone choose. Kept in Sources."
+  - id: partner_programs
+    label: Partner programs
+    group: software
+    labels: [Partner Programs]
+    catalog: false
+    why: "Same value for every partner system, so it does not help anyone choose. Kept in Sources."
+
+  # ---------------------------------------------------------------- source
+  - id: summary
+    label: Datasheet summary line
+    group: source
+    from: summary
+    why: "The vendor's own one-line description, word for word. Holds context the table lacks, such as pin compatibility."
+  - id: datasheet
+    label: Datasheet file
+    group: source
+    from: rule
+    why: "The PDF every value in the row came from."
+  - id: source_pages
+    label: Pages used
+    group: source
+    from: rule
+    why: "Pages of the datasheet the row's table values came from."
